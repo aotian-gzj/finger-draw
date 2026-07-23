@@ -1,0 +1,1151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Finger Draw</title>
+<style>
+  :root {
+    --bg: #06060d;
+    --text: #b0b0c4;
+    --accent: #00ff88;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    background-image:
+      radial-gradient(ellipse at 50% 20%, rgba(0,255,136,0.028) 0%, transparent 70%),
+      radial-gradient(ellipse at 80% 80%, rgba(91,141,239,0.018) 0%, transparent 60%);
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    overflow: hidden;
+    height: 100vh;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  #viewport {
+    position: relative;
+    width: 100%; height: 100%;
+    overflow: hidden;
+    background: #000;
+  }
+
+  /* ── HUD corner brackets ── */
+  #viewport::before,
+  #viewport::after {
+    content: '';
+    position: absolute;
+    z-index: 16;
+    pointer-events: none;
+    width: 52px; height: 52px;
+  }
+  #viewport::before {
+    top: 24px; left: 24px;
+    border-top: 1px solid rgba(0,255,136,0.1);
+    border-left: 1px solid rgba(0,255,136,0.1);
+  }
+  #viewport::after {
+    bottom: 24px; right: 24px;
+    border-bottom: 1px solid rgba(0,255,136,0.1);
+    border-right: 1px solid rgba(0,255,136,0.1);
+  }
+
+  #webcam {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);
+  }
+
+  #trail-canvas {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    transform: scaleX(-1);
+    z-index: 10;
+  }
+
+  /* ── Scan-line overlay ── */
+  .scan-lines {
+    position: absolute;
+    inset: 0;
+    z-index: 15;
+    pointer-events: none;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,0,0,0.028) 2px,
+      rgba(0,0,0,0.028) 4px
+    );
+  }
+
+  #status-overlay {
+    position: absolute;
+    top: 96px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 20;
+    pointer-events: none;
+    transition: opacity 0.5s;
+  }
+
+  #status-text {
+    background: rgba(10,10,24,0.85);
+    color: rgba(255,255,255,0.5);
+    padding: 7px 18px;
+    border-radius: 14px;
+    font-size: 11px;
+    letter-spacing: 0.5px;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(255,255,255,0.05);
+    white-space: nowrap;
+  }
+
+  /* ── Floating controls panel ── */
+  #controls {
+    position: fixed;
+    top: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(255,255,255,0.85);
+    backdrop-filter: blur(24px) saturate(160%);
+    -webkit-backdrop-filter: blur(24px) saturate(160%);
+    border: 1px solid rgba(0,0,0,0.08);
+    border-radius: 36px;
+    padding: 8px 14px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    z-index: 30;
+    box-shadow:
+      0 4px 24px rgba(0,0,0,0.12),
+      0 0 0 1px rgba(0,0,0,0.02) inset;
+    transition: border-radius 0.3s, padding 0.3s;
+  }
+
+  #controls.collapsed {
+    border-radius: 50%;
+    padding: 8px;
+  }
+  #controls.docked {
+    transform: none;
+    transition: left 0.3s, top 0.3s, right 0.3s, bottom 0.3s, border-radius 0.3s, padding 0.3s, flex-direction 0.3s;
+  }
+  #controls.docked.collapsed {
+    cursor: grab;
+  }
+  #controls.docked.collapsed:active {
+    cursor: grabbing;
+  }
+  #controls.edge-left,
+  #controls.edge-right {
+    flex-direction: column;
+  }
+  #controls.edge-left .controls-inner,
+  #controls.edge-right .controls-inner {
+    flex-direction: column;
+    align-items: center;
+  }
+  #controls.edge-left .color-picker,
+  #controls.edge-right .color-picker {
+    flex-wrap: wrap;
+    max-width: 120px;
+    justify-content: center;
+  }
+  #controls.edge-left .divider,
+  #controls.edge-right .divider {
+    width: 16px;
+    height: 2px;
+  }
+
+  .controls-inner {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: nowrap;
+    justify-content: center;
+  }
+
+  #controls.collapsed .controls-inner {
+    display: none;
+  }
+
+  .color-toggle {
+    width: 18px; height: 18px;
+    border-radius: 50%;
+    border: none;
+    background: rgba(0,0,0,0.04);
+    color: rgba(0,0,0,0.25);
+    cursor: pointer;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    line-height: 1;
+    padding: 0;
+    transition: transform 0.25s;
+  }
+  .color-toggle:hover {
+    background: rgba(0,0,0,0.08);
+    color: rgba(0,0,0,0.5);
+  }
+  .color-picker.collapsed {
+    display: none;
+  }
+  .color-toggle.collapsed {
+    transform: rotate(180deg);
+  }
+
+  .ctrl-toggle {
+    width: 28px; height: 28px;
+    border-radius: 50%;
+    border: none;
+    background: rgba(0,0,0,0.05);
+    color: rgba(0,0,0,0.3);
+    cursor: pointer;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.2s;
+    font-size: 14px;
+    line-height: 1;
+    padding: 0;
+  }
+  .ctrl-toggle:hover {
+    background: rgba(0,0,0,0.1);
+    color: rgba(0,0,0,0.6);
+  }
+
+  .color-picker {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+  }
+
+  .color-btn {
+    width: 20px; height: 20px;
+    border-radius: 50%;
+    border: 2px solid rgba(0,0,0,0.12);
+    cursor: pointer;
+    transition: transform 0.2s, border-color 0.2s, box-shadow 0.2s;
+    flex-shrink: 0;
+  }
+  .color-btn:hover {
+    transform: scale(1.18);
+    border-color: rgba(0,0,0,0.35);
+  }
+  .color-btn.active {
+    border-color: #333;
+    transform: scale(1.14);
+    box-shadow: 0 0 12px currentColor;
+  }
+  .color-btn.default-btn {
+    background: conic-gradient(#ff7b00, #ffdd00, #00ff88, #00d4ff, #ff4da6, #ff7b00) !important;
+  }
+
+  .divider {
+    width: 3px; height: 3px;
+    border-radius: 50%;
+    background: rgba(0,0,0,0.15);
+    flex-shrink: 0;
+  }
+
+  label {
+    color: rgba(0,0,0,0.4);
+    font-size: 10px;
+    letter-spacing: 0.8px;
+    white-space: nowrap;
+    text-transform: uppercase;
+    font-weight: 500;
+  }
+
+  input[type="range"] {
+    width: 44px;
+    height: 4px;
+    accent-color: var(--accent);
+    cursor: pointer;
+    border-radius: 2px;
+  }
+
+  .btn {
+    background: rgba(0,0,0,0.04);
+    color: #444;
+    border: 1px solid rgba(0,0,0,0.1);
+    padding: 5px 10px;
+    border-radius: 18px;
+    cursor: pointer;
+    font-size: 11px;
+    letter-spacing: 0.4px;
+    transition: all 0.2s;
+    white-space: nowrap;
+    font-weight: 500;
+  }
+  .btn:hover {
+    background: rgba(0,0,0,0.08);
+    border-color: rgba(0,0,0,0.2);
+    color: #111;
+  }
+
+  .btn.freeze-active {
+    background: rgba(0,180,255,0.12);
+    color: #0080cc;
+    border-color: rgba(0,180,255,0.3);
+  }
+
+  .btn.eraser-active {
+    background: rgba(255,70,70,0.12);
+    color: #cc3333;
+    border-color: rgba(255,70,70,0.3);
+  }
+
+  .btn.rainbow-active {
+    background: linear-gradient(135deg, #ff006e, #ff7b00, #ffe600, #00ff88, #00b4ff, #7b2fff);
+    color: #fff;
+    border-color: transparent;
+    animation: rainbow-shift 2s linear infinite;
+    background-size: 300% 300%;
+    box-shadow: 0 0 20px rgba(128,0,128,0.2);
+  }
+
+  @keyframes rainbow-shift {
+    0% { background-position: 0% 50%; }
+    50% { background-position: 100% 50%; }
+    100% { background-position: 0% 50%; }
+  }
+
+  /* ── Hand model SVG ── */
+  .hand-model {
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+  .hand-palm {
+    fill: rgba(0,0,0,0.04);
+    stroke: rgba(0,0,0,0.1);
+    stroke-width: 1;
+  }
+  .hand-finger {
+    fill: rgba(0,0,0,0.02);
+    stroke: rgba(0,0,0,0.08);
+    stroke-width: 1;
+    cursor: pointer;
+    transition: all 0.25s;
+  }
+  .hand-finger.active {
+    fill: rgba(0,255,136,0.3);
+    stroke: rgba(0,200,100,0.75);
+    filter: drop-shadow(0 0 5px rgba(0,255,136,0.4));
+  }
+
+  /* ── FPS ── */
+  #fps {
+    color: rgba(0,0,0,0.25);
+    font-size: 10px;
+    margin-left: 2px;
+    font-variant-numeric: tabular-nums;
+    font-family: 'SF Mono', 'Cascadia Code', 'Consolas', monospace;
+    letter-spacing: 0.5px;
+  }
+</style>
+</head>
+<body>
+
+<div id="viewport">
+  <video id="webcam" autoplay playsinline></video>
+  <canvas id="trail-canvas"></canvas>
+  <div class="scan-lines"></div>
+  <div id="status-overlay">
+    <div id="status-text">Loading hand tracking model...</div>
+  </div>
+</div>
+
+<div id="controls">
+  <button class="ctrl-toggle" id="ctrl-toggle" title="Toggle panel">▾</button>
+  <div class="controls-inner">
+    <div class="hand-model" id="hand-model" title="Click fingers to toggle">
+    <svg viewBox="0 0 120 140" width="42" height="49">
+      <!-- Palm -->
+      <rect x="22" y="65" width="76" height="55" rx="14" class="hand-palm"/>
+      <!-- Thumb -->
+      <rect x="4" y="72" width="16" height="42" rx="8" class="hand-finger thumb active" data-finger="thumb" transform="rotate(-30 12 72)"/>
+      <!-- Index -->
+      <rect x="26" y="22" width="14" height="62" rx="7" class="hand-finger index active" data-finger="index"/>
+      <!-- Middle -->
+      <rect x="44" y="10" width="14" height="74" rx="7" class="hand-finger middle active" data-finger="middle"/>
+      <!-- Ring -->
+      <rect x="62" y="20" width="14" height="64" rx="7" class="hand-finger ring active" data-finger="ring"/>
+      <!-- Pinky -->
+      <rect x="80" y="34" width="14" height="50" rx="7" class="hand-finger pinky active" data-finger="pinky"/>
+    </svg>
+  </div>
+  <button class="color-toggle" id="color-toggle" title="Toggle colors">◂</button>
+  <div class="divider"></div>
+  <div class="color-picker" id="color-picker">
+    <button class="color-btn default-btn active" data-color="default" title="Per-finger colors"></button>
+    <button class="color-btn" data-color="#00ff88" style="background:#00ff88"></button>
+    <button class="color-btn" data-color="#00d4ff" style="background:#00d4ff"></button>
+    <button class="color-btn" data-color="#ff4da6" style="background:#ff4da6"></button>
+    <button class="color-btn" data-color="#ffdd00" style="background:#ffdd00"></button>
+    <button class="color-btn" data-color="#ffffff" style="background:#ffffff"></button>
+    <button class="color-btn" data-color="#ff7b00" style="background:#ff7b00"></button>
+    <button class="color-btn" data-color="#ff1a1a" style="background:#ff1a1a"></button>
+    <button class="color-btn" data-color="#111111" style="background:#111111"></button>
+    <button class="color-btn" data-color="#a855f7" style="background:#a855f7"></button>
+    <button class="color-btn" data-color="#4488ff" style="background:#4488ff"></button>
+  </div>
+  <div class="divider"></div>
+  <label for="brush-size">Size</label>
+  <input type="range" id="brush-size" min="2" max="20" value="6">
+  <div class="divider"></div>
+  <label for="brush-opacity">透明度</label>
+  <input type="range" id="brush-opacity" min="2" max="100" value="90">
+  <div class="divider"></div>
+  <button class="btn freeze-only" id="btn-undo" style="display:none">Undo</button>
+  <button class="btn" id="btn-clear">Clear</button>
+  <button class="btn freeze-only" id="btn-eraser" style="display:none">Eraser</button>
+  <button class="btn" id="btn-rainbow">Rainbow</button>
+  <button class="btn" id="btn-freeze">定格</button>
+  <button class="btn" id="btn-save">Save</button>
+  <span id="fps">-- fps</span>
+  </div>
+</div>
+
+<script type="module">
+import { HandLandmarker, FilesetResolver } from "./vision_bundle.mjs";
+
+// ── DOM ──────────────────────────────────────────
+const video = document.getElementById("webcam");
+const canvas = document.getElementById("trail-canvas");
+const ctx = canvas.getContext("2d");
+const statusText = document.getElementById("status-text");
+const statusOverlay = document.getElementById("status-overlay");
+const fpsEl = document.getElementById("fps");
+
+// ── State ────────────────────────────────────────
+const FINGER_COLORS = {
+  thumb: "#ff7b00",
+  index: "#00ff88",
+  middle: "#00d4ff",
+  ring: "#ff4da6",
+  pinky: "#ffdd00",
+};
+let trails = {};
+let filters = {};
+let currentColor = "#00ff88";
+let brushSize = 6;
+let rainbowMode = 0;
+let useDefaultColors = true;
+let handDetected = false;
+let enabledFingers = new Set(["thumb", "index", "middle", "ring", "pinky"]);
+let frameCount = 0;
+let lastFpsTime = performance.now();
+let fps = 0;
+let hasEverDrawn = false;
+let freezeMode = false;
+let eraserMode = false;
+let brushOpacity = 0.9;
+let strokeHistory = [];
+let wasAnyFingerActive = false;
+let eraserPositions = [];
+const MAX_UNDO = 50;
+const STORAGE_KEY = "finger-draw-state";
+
+// ── One Euro Filter (adaptive smoothing) ─────────
+class OneEuroFilter {
+  constructor(minCutoff = 1.0, beta = 0.007) {
+    this.minCutoff = minCutoff;
+    this.beta = beta;
+    this.dCutoff = 1.0;
+    this.xPrev = null;
+    this.dxPrev = 0;
+    this.lastTime = null;
+  }
+  filter(x, time) {
+    if (this.xPrev === null) {
+      this.xPrev = x;
+      this.lastTime = time;
+      return x;
+    }
+    const dt = (time - this.lastTime) / 1000;
+    if (dt <= 0.001) return this.xPrev;
+    const dx = (x - this.xPrev) / dt;
+    const tauD = 1 / (2 * Math.PI * this.dCutoff);
+    const alphaD = 1 / (1 + tauD / dt);
+    this.dxPrev += alphaD * (dx - this.dxPrev);
+    const cutoff = this.minCutoff + this.beta * Math.abs(this.dxPrev);
+    const tau = 1 / (2 * Math.PI * cutoff);
+    const alpha = 1 / (1 + tau / dt);
+    const xFiltered = this.xPrev + alpha * (x - this.xPrev);
+    this.xPrev = xFiltered;
+    this.lastTime = time;
+    return xFiltered;
+  }
+  reset() { this.xPrev = null; this.dxPrev = 0; this.lastTime = null; }
+}
+
+// ── Coordinate mapping ─────────────────────
+let videoMap = { ox: 0, oy: 0, sx: 1, sy: 1 };
+
+function resize() {
+  const rect = canvas.parentElement.getBoundingClientRect();
+  const cw = rect.width;
+  const ch = rect.height;
+  canvas.width = cw * devicePixelRatio;
+  canvas.height = ch * devicePixelRatio;
+  canvas.style.width = cw + "px";
+  canvas.style.height = ch + "px";
+
+  const vw = video.videoWidth || 1280;
+  const vh = video.videoHeight || 720;
+  const scale = Math.max(cw / vw, ch / vh);
+  const rw = vw * scale;
+  const rh = vh * scale;
+  videoMap = { ox: (cw - rw) / 2, oy: (ch - rh) / 2, sx: rw, sy: rh };
+}
+window.addEventListener("resize", resize);
+
+// ── Color helpers ────────────────────────────────
+function hexToRgb(hex) {
+  const v = parseInt(hex.slice(1), 16);
+  return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+}
+
+// ── Undo ──────────────────────────────────────────
+function saveUndoSnapshot() {
+  const snap = {};
+  for (const [key, trail] of Object.entries(trails)) {
+    if (trail.length > 0) snap[key] = trail.map(p => ({ x: p.x, y: p.y, t: p.t, finger: p.finger }));
+  }
+  strokeHistory.push(snap);
+  if (strokeHistory.length > MAX_UNDO) strokeHistory.shift();
+}
+
+function undo() {
+  if (strokeHistory.length === 0) return;
+  trails = strokeHistory.pop();
+  filters = {};
+  for (const key of Object.keys(trails)) {
+    filters[key] = { x: new OneEuroFilter(0.9, 0.005), y: new OneEuroFilter(0.9, 0.005) };
+  }
+}
+
+// ── Persistence ───────────────────────────────────
+function persistState() {
+  const settings = {
+    brushSize, brushOpacity, useDefaultColors, currentColor,
+    rainbowMode, enabledFingers: [...enabledFingers],
+    freezeMode, eraserMode, dockedEdge,
+  };
+  try {
+    localStorage.setItem(STORAGE_KEY + "-settings", JSON.stringify(settings));
+    const trailData = {};
+    for (const [key, trail] of Object.entries(trails)) {
+      if (trail.length > 0) trailData[key] = trail.map(p => ({ x: p.x, y: p.y, finger: p.finger }));
+    }
+    localStorage.setItem(STORAGE_KEY + "-trails", JSON.stringify(trailData));
+  } catch (_) { /* storage full or unavailable */ }
+}
+
+function restoreState() {
+  try {
+    const settingsRaw = localStorage.getItem(STORAGE_KEY + "-settings");
+    if (settingsRaw) {
+      const s = JSON.parse(settingsRaw);
+      brushSize = s.brushSize ?? 6;
+      brushOpacity = s.brushOpacity ?? 0.9;
+      useDefaultColors = s.useDefaultColors ?? true;
+      currentColor = s.currentColor ?? "#00ff88";
+      rainbowMode = s.rainbowMode ?? 0;
+      enabledFingers = new Set(s.enabledFingers ?? ["thumb","index","middle","ring","pinky"]);
+      freezeMode = s.freezeMode ?? false;
+      eraserMode = freezeMode ? (s.eraserMode ?? false) : false;
+      dockedEdge = s.dockedEdge ?? null;
+    }
+    const trailRaw = localStorage.getItem(STORAGE_KEY + "-trails");
+    if (trailRaw) {
+      const data = JSON.parse(trailRaw);
+      const now = performance.now();
+      for (const [key, pts] of Object.entries(data)) {
+        trails[key] = pts.map(p => ({ x: p.x, y: p.y, t: now, finger: p.finger }));
+        filters[key] = { x: new OneEuroFilter(0.9, 0.005), y: new OneEuroFilter(0.9, 0.005) };
+      }
+    }
+  } catch (_) { /* corrupt data */ }
+}
+
+function getColor(t, fingerName) {
+  if (rainbowMode > 0) {
+    const base = (t / 80 + (trails[fingerName]?.length || 0) * 0.3) % 360;
+    let hue;
+    switch (rainbowMode) {
+      case 1: // Full spectrum
+        hue = base;
+        break;
+      case 2: // Warm flow (red→orange→yellow)
+        hue = (base % 60);
+        break;
+      case 3: // Cool flow (cyan→blue→purple)
+        hue = 180 + (base % 120);
+        break;
+      case 4: // Neon burst (pink→cyan→lime rapid)
+        hue = (base * 2.5) % 360;
+        break;
+      default:
+        hue = base;
+    }
+    return `hsl(${hue}, 100%, 55%)`;
+  }
+  if (useDefaultColors) {
+    return FINGER_COLORS[fingerName] || currentColor;
+  }
+  return currentColor;
+}
+
+// ── Render trails ────────────────────────────────
+function draw(time) {
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  if (!freezeMode) {
+    ctx.globalCompositeOperation = "destination-out";
+    ctx.fillStyle = `rgba(0,0,0,0.018)`;
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = "source-over";
+  }
+
+  const cutoff = freezeMode ? 0 : time - 3000;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  for (const [key, trail] of Object.entries(trails)) {
+    if (!freezeMode) trails[key] = trail.filter(p => p.t > cutoff);
+    if (trails[key].length < 2) continue;
+
+    for (let i = 1; i < trails[key].length; i++) {
+      const p0 = trails[key][i - 1];
+      const p1 = trails[key][i];
+      const age = freezeMode ? 1 : 1 - (time - p1.t) / 3000;
+      const alpha = freezeMode ? brushOpacity : Math.pow(age, 1.5) * brushOpacity;
+      if (alpha < 0.01) continue;
+
+      const w2 = freezeMode ? brushSize * 1.2 : brushSize * age * 1.2;
+      const color = getColor(p1.t, p1.finger);
+      const r = hexToRgb(color);
+      ctx.strokeStyle = `rgba(${r[0]},${r[1]},${r[2]},${alpha})`;
+      ctx.lineWidth = w2;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = freezeMode ? 0 : w2 * 0.6;
+
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+
+      if (i < trails[key].length - 1) {
+        const p2 = trails[key][i + 1];
+        ctx.quadraticCurveTo(p1.x, p1.y, (p1.x + p2.x) / 2, (p1.y + p2.y) / 2);
+      } else {
+        ctx.quadraticCurveTo((p0.x+p1.x)/2, (p0.y+p1.y)/2, p1.x, p1.y);
+      }
+      ctx.stroke();
+    }
+  }
+
+  // Eraser indicator
+  if (eraserMode && eraserPositions.length > 0) {
+    ctx.shadowBlur = 0;
+    for (const ep of eraserPositions) {
+      const r = brushSize * 3;
+      ctx.beginPath();
+      ctx.arc(ep.x, ep.y, r, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(255,255,255,0.55)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(ep.x, ep.y, r, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(0,0,0,0.3)";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 6]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  ctx.shadowBlur = 0;
+}
+
+// ── Main loop ────────────────────────────────────
+async function loop(handLandmarker, time) {
+  requestAnimationFrame(t => loop(handLandmarker, t));
+
+  // FPS
+  frameCount++;
+  if (time - lastFpsTime >= 1000) {
+    fps = Math.round(frameCount / ((time - lastFpsTime) / 1000));
+    frameCount = 0;
+    lastFpsTime = time;
+    fpsEl.textContent = fps + " fps";
+  }
+
+  const results = handLandmarker.detectForVideo(video, time);
+
+  if (results.landmarks.length > 0) {
+    let anyExtended = false;
+
+    for (let hi = 0; hi < results.landmarks.length; hi++) {
+      const lm = results.landmarks[hi];
+
+      const allFingers = [
+        { mcp: 1,  tip: 4,  name: "thumb" },
+        { mcp: 5,  tip: 8,  name: "index" },
+        { mcp: 9,  tip: 12, name: "middle" },
+        { mcp: 13, tip: 16, name: "ring" },
+        { mcp: 17, tip: 20, name: "pinky" },
+      ];
+
+      for (const f of allFingers) {
+        if (!enabledFingers.has(f.name)) continue;
+
+        const dx = lm[f.tip].x - lm[f.mcp].x;
+        const dy = lm[f.tip].y - lm[f.mcp].y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist < 0.03) continue;
+
+        anyExtended = true;
+        const key = `h${hi}-${f.name}`;
+        const cx = videoMap.ox + lm[f.tip].x * videoMap.sx;
+        const cy = videoMap.oy + lm[f.tip].y * videoMap.sy;
+        const rawX = cx * devicePixelRatio;
+        const rawY = cy * devicePixelRatio;
+
+        if (eraserMode) {
+          eraserPositions.push({ x: rawX, y: rawY });
+        } else {
+          if (!filters[key]) {
+            filters[key] = { x: new OneEuroFilter(0.9, 0.005), y: new OneEuroFilter(0.9, 0.005) };
+            filters[key].x.filter(rawX, time);
+            filters[key].y.filter(rawY, time);
+          }
+          const sx = filters[key].x.filter(rawX, time);
+          const sy = filters[key].y.filter(rawY, time);
+
+          if (!trails[key]) trails[key] = [];
+          const maxGap = 4;
+          if (trails[key].length > 0) {
+            const last = trails[key][trails[key].length - 1];
+            const gdx = sx - last.x;
+            const gdy = sy - last.y;
+            const gap = Math.sqrt(gdx * gdx + gdy * gdy);
+            if (gap > maxGap) {
+              const steps = Math.floor(gap / maxGap);
+              for (let s = 1; s <= steps; s++) {
+                const t = s / (steps + 1);
+                trails[key].push({ x: last.x + gdx * t, y: last.y + gdy * t, t: time, finger: f.name });
+              }
+            }
+          }
+          trails[key].push({ x: sx, y: sy, t: time, finger: f.name });
+        }
+      }
+    }
+
+    // Undo: snapshot on new stroke (freeze mode only)
+    if (freezeMode && anyExtended && !wasAnyFingerActive) saveUndoSnapshot();
+    wasAnyFingerActive = anyExtended;
+
+    // Eraser: remove trail points under eraser circles
+    if (eraserMode && eraserPositions.length > 0) {
+      const eraserR = brushSize * 3;
+      for (const ep of eraserPositions) {
+        for (const key of Object.keys(trails)) {
+          trails[key] = trails[key].filter(p => {
+            const dx = p.x - ep.x;
+            const dy = p.y - ep.y;
+            return dx * dx + dy * dy > eraserR * eraserR;
+          });
+        }
+      }
+    }
+
+    if (!anyExtended) {
+      if (handDetected && !hasEverDrawn) {
+        handDetected = false;
+        statusText.textContent = eraserMode ? "Extend a finger to erase" : "Extend a finger to draw";
+        statusOverlay.style.opacity = "1";
+      }
+    } else {
+      if (!handDetected) {
+        handDetected = true;
+      }
+      statusOverlay.style.opacity = "0";
+      if (!hasEverDrawn) {
+        for (const t of Object.values(trails)) {
+          if (t.length > 0) { hasEverDrawn = true; break; }
+        }
+      }
+    }
+  } else {
+    if (handDetected && !hasEverDrawn) {
+      handDetected = false;
+      statusText.textContent = "Show your hand to the camera";
+      statusOverlay.style.opacity = "1";
+    }
+  }
+
+  draw(time);
+}
+
+// ── Bootstrap ────────────────────────────────────
+async function init() {
+  restoreState();
+  try {
+    statusText.textContent = "Loading hand tracking model...";
+
+    const vision = await FilesetResolver.forVisionTasks(
+      "./wasm"
+    );
+
+    const handLandmarker = await HandLandmarker.createFromOptions(vision, {
+      baseOptions: {
+        modelAssetPath: "./hand_landmarker.task",
+        delegate: "CPU"
+      },
+      runningMode: "VIDEO",
+      numHands: 2
+    });
+
+    // Start webcam
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 3840 }, height: { ideal: 2160 }, facingMode: "user" }
+    });
+    video.srcObject = stream;
+    await video.play();
+
+    if (video.readyState < 1) {
+      await new Promise(r => { video.onloadedmetadata = r; });
+    }
+
+    resize();
+    // Apply restored UI state
+    document.getElementById("brush-size").value = brushSize;
+    document.getElementById("brush-opacity").value = Math.round(brushOpacity * 100);
+    if (eraserMode && freezeMode) {
+      document.getElementById("btn-eraser").classList.add("eraser-active");
+    }
+    setFreezeMode(freezeMode);
+    if (rainbowMode > 0) {
+      const rb = document.getElementById("btn-rainbow");
+      rb.classList.add("rainbow-active");
+      rb.textContent = RAINBOW_LABELS[rainbowMode];
+    }
+    document.querySelectorAll(".hand-finger").forEach(el => {
+      el.classList.toggle("active", enabledFingers.has(el.dataset.finger));
+    });
+    if (dockedEdge) applyEdge(dockedEdge);
+
+    statusText.textContent = "Show your hand to the camera";
+    setTimeout(() => { statusOverlay.style.opacity = "1"; }, 500);
+
+    requestAnimationFrame(t => loop(handLandmarker, t));
+
+  } catch (err) {
+    console.error(err);
+    statusText.textContent = err.name === "NotAllowedError"
+      ? "Camera access denied. Please allow camera permissions."
+      : "Failed to initialize: " + err.message;
+  }
+}
+
+// ── UI Controls ──────────────────────────────────
+// Panel drag & dock
+let dockedEdge = null;
+let dragging = false;
+let hasDragged = false;
+let dragStart = { x: 0, y: 0 };
+let panelStart = { left: 0, top: 0 };
+
+const ctrlPanel = document.getElementById("controls");
+const ctrlToggleBtn = document.getElementById("ctrl-toggle");
+
+function applyEdge(edge) {
+  ctrlPanel.classList.remove("edge-top", "edge-bottom", "edge-left", "edge-right", "docked");
+  if (edge) {
+    ctrlPanel.classList.add("edge-" + edge, "docked");
+  }
+  dockedEdge = edge;
+}
+
+function snapToEdge() {
+  const rect = ctrlPanel.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const dists = [
+    { edge: "top",    d: cy },
+    { edge: "bottom", d: window.innerHeight - cy },
+    { edge: "left",   d: cx },
+    { edge: "right",  d: window.innerWidth - cx },
+  ];
+  dists.sort((a, b) => a.d - b.d);
+  const nearest = dists[0].edge;
+  applyEdge(nearest);
+
+  const M = 8;
+  ctrlPanel.style.left = "auto";
+  ctrlPanel.style.right = "auto";
+  ctrlPanel.style.top = "auto";
+  ctrlPanel.style.bottom = "auto";
+  ctrlPanel.style.transform = "none";
+
+  switch (nearest) {
+    case "top":
+      ctrlPanel.style.top = M + "px";
+      ctrlPanel.style.left = Math.max(M, Math.min(cx - rect.width / 2, window.innerWidth - rect.width - M)) + "px";
+      break;
+    case "bottom":
+      ctrlPanel.style.bottom = M + "px";
+      ctrlPanel.style.left = Math.max(M, Math.min(cx - rect.width / 2, window.innerWidth - rect.width - M)) + "px";
+      break;
+    case "left":
+      ctrlPanel.style.left = M + "px";
+      ctrlPanel.style.top = Math.max(M, Math.min(cy - rect.height / 2, window.innerHeight - rect.height - M)) + "px";
+      break;
+    case "right":
+      ctrlPanel.style.right = M + "px";
+      ctrlPanel.style.top = Math.max(M, Math.min(cy - rect.height / 2, window.innerHeight - rect.height - M)) + "px";
+      break;
+  }
+}
+
+ctrlToggleBtn.addEventListener("pointerdown", (e) => {
+  dragging = true;
+  hasDragged = false;
+  ctrlToggleBtn.setPointerCapture(e.pointerId);
+  const rect = ctrlPanel.getBoundingClientRect();
+  dragStart = { x: e.clientX, y: e.clientY };
+  panelStart = { left: rect.left, top: rect.top };
+  e.preventDefault();
+});
+
+ctrlToggleBtn.addEventListener("pointermove", (e) => {
+  if (!dragging) return;
+  hasDragged = true;
+  const pw = ctrlPanel.offsetWidth;
+  const ph = ctrlPanel.offsetHeight;
+  const nx = Math.max(0, Math.min(panelStart.left + e.clientX - dragStart.x, window.innerWidth - pw));
+  const ny = Math.max(0, Math.min(panelStart.top + e.clientY - dragStart.y, window.innerHeight - ph));
+  ctrlPanel.style.left = nx + "px";
+  ctrlPanel.style.top = ny + "px";
+  ctrlPanel.style.right = "auto";
+  ctrlPanel.style.bottom = "auto";
+  ctrlPanel.style.transform = "none";
+  ctrlPanel.classList.remove("docked");
+  dockedEdge = null;
+});
+
+ctrlToggleBtn.addEventListener("pointerup", () => {
+  if (!dragging) return;
+  dragging = false;
+  snapToEdge();
+});
+
+document.getElementById("ctrl-toggle").addEventListener("click", (e) => {
+  if (hasDragged) return;
+  const collapsed = ctrlPanel.classList.toggle("collapsed");
+  ctrlToggleBtn.textContent = collapsed ? "▴" : "▾";
+});
+
+document.getElementById("color-toggle").addEventListener("click", () => {
+  const picker = document.getElementById("color-picker");
+  const toggle = document.getElementById("color-toggle");
+  const collapsed = picker.classList.toggle("collapsed");
+  toggle.classList.toggle("collapsed", collapsed);
+  toggle.textContent = collapsed ? "▸" : "◂";
+});
+
+document.querySelectorAll(".color-btn").forEach(btn => {
+  btn.addEventListener("click", () => setColor(btn.dataset.color));
+});
+
+document.getElementById("brush-size").addEventListener("input", e => {
+  brushSize = parseInt(e.target.value);
+  persistState();
+});
+
+document.getElementById("brush-opacity").addEventListener("input", e => {
+  brushOpacity = parseInt(e.target.value) / 100;
+  persistState();
+});
+
+document.getElementById("btn-undo").addEventListener("click", () => {
+  undo();
+});
+
+document.getElementById("btn-clear").addEventListener("click", () => {
+  trails = {};
+  filters = {};
+  strokeHistory = [];
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  persistState();
+});
+
+document.getElementById("btn-eraser").addEventListener("click", function() {
+  eraserMode = !eraserMode;
+  this.classList.toggle("eraser-active", eraserMode);
+  statusText.textContent = eraserMode ? "Eraser mode — extend finger to erase" : "Show your hand to the camera";
+  if (!eraserMode) eraserPositions = [];
+  persistState();
+});
+
+const RAINBOW_LABELS = ["Rainbow", "Spectrum", "Warm", "Cool", "Neon"];
+
+document.getElementById("btn-rainbow").addEventListener("click", function() {
+  rainbowMode = (rainbowMode + 1) % 5;
+  const active = rainbowMode > 0;
+  this.classList.toggle("rainbow-active", active);
+  this.textContent = RAINBOW_LABELS[rainbowMode];
+  if (active) {
+    document.querySelectorAll(".color-btn").forEach(b => b.classList.remove("active"));
+  } else {
+    useDefaultColors = true;
+    document.querySelectorAll(".color-btn").forEach(b => {
+      b.classList.toggle("active", b.dataset.color === "default");
+    });
+  }
+  persistState();
+});
+
+function setFreezeMode(val) {
+  freezeMode = val;
+  const fb = document.getElementById("btn-freeze");
+  fb.classList.toggle("freeze-active", val);
+  fb.textContent = val ? "定格 ✓" : "定格";
+  document.getElementById("btn-undo").style.display = val ? "" : "none";
+  document.getElementById("btn-eraser").style.display = val ? "" : "none";
+  if (val) {
+    saveUndoSnapshot();
+  } else if (eraserMode) {
+    eraserMode = false;
+    document.getElementById("btn-eraser").classList.remove("eraser-active");
+    eraserPositions = [];
+  }
+  persistState();
+}
+
+document.getElementById("btn-freeze").addEventListener("click", function() {
+  setFreezeMode(!freezeMode);
+});
+
+document.getElementById("btn-save").addEventListener("click", () => {
+  const off = document.createElement("canvas");
+  off.width = canvas.width;
+  off.height = canvas.height;
+  const oc = off.getContext("2d");
+  oc.save();
+  oc.scale(-1, 1);
+  oc.drawImage(video, -off.width, 0, off.width, off.height);
+  oc.restore();
+  oc.drawImage(canvas, 0, 0);
+  const a = document.createElement("a");
+  a.download = "finger-draw-" + new Date().toISOString().slice(0,19).replace(/:/g,"-") + ".png";
+  a.href = off.toDataURL("image/png");
+  a.click();
+});
+
+// ── Keyboard shortcuts ───────────────────────────
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") return;
+  const rb = document.getElementById("btn-rainbow");
+  const fb = document.getElementById("btn-freeze");
+  const eb = document.getElementById("btn-eraser");
+  switch (e.key.toLowerCase()) {
+    case "z":
+      if (e.ctrlKey || e.metaKey) { undo(); e.preventDefault(); }
+      break;
+    case "c":
+      if (e.ctrlKey || e.metaKey) break;
+      trails = {}; filters = {}; strokeHistory = []; wasAnyFingerActive = false;
+      ctx.clearRect(0, 0, canvas.width, canvas.height); persistState(); break;
+    case "e":
+      eraserMode = !eraserMode;
+      eb.classList.toggle("eraser-active", eraserMode);
+      if (!eraserMode) eraserPositions = [];
+      persistState(); break;
+    case "r":
+      rainbowMode = (rainbowMode + 1) % 5;
+      const active = rainbowMode > 0;
+      rb.classList.toggle("rainbow-active", active);
+      rb.textContent = RAINBOW_LABELS[rainbowMode];
+      if (active) {
+        document.querySelectorAll(".color-btn").forEach(b => b.classList.remove("active"));
+      } else {
+        useDefaultColors = true;
+        document.querySelectorAll(".color-btn").forEach(b => {
+          b.classList.toggle("active", b.dataset.color === "default");
+        });
+      }
+      persistState(); break;
+    case "f":
+      setFreezeMode(!freezeMode); break;
+    case "s":
+      if (e.ctrlKey || e.metaKey) break;
+      document.getElementById("btn-save").click();
+      break;
+    case "1": setColor("#00ff88"); break;
+    case "2": setColor("#00d4ff"); break;
+    case "3": setColor("#ff4da6"); break;
+    case "4": setColor("#ffdd00"); break;
+    case "5": setColor("#ffffff"); break;
+    case "6": setColor("#ff7b00"); break;
+    case "7": setColor("#ff1a1a"); break;
+    case "8": setColor("#111111"); break;
+    case "9": setColor("#a855f7"); break;
+    case "0": setColor("#4488ff"); break;
+  }
+});
+
+function setColor(c) {
+  rainbowMode = 0;
+  const rb = document.getElementById("btn-rainbow");
+  rb.classList.remove("rainbow-active");
+  rb.textContent = "Rainbow";
+  if (c === "default") {
+    useDefaultColors = true;
+  } else {
+    useDefaultColors = false;
+    currentColor = c;
+  }
+  document.querySelectorAll(".color-btn").forEach(b => {
+    b.classList.toggle("active", b.dataset.color === c);
+  });
+  persistState();
+}
+
+// ── Hand model toggle ────────────────────────────
+document.getElementById("hand-model").addEventListener("click", e => {
+  const fingerEl = e.target.closest(".hand-finger");
+  if (!fingerEl) return;
+  const name = fingerEl.dataset.finger;
+  if (enabledFingers.has(name)) {
+    enabledFingers.delete(name);
+    fingerEl.classList.remove("active");
+  } else {
+    enabledFingers.add(name);
+    fingerEl.classList.add("active");
+  }
+  persistState();
+});
+
+window.addEventListener("beforeunload", () => persistState());
+
+// ── Start ────────────────────────────────────────
+init();
+</script>
+</body>
+</html>

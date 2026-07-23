@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "StopSession": [
+      {
+        "matcher": "",
+        "command": "TS=$(date +%s) && echo \"$TS\" > /c/claude_test/finger-draw/.claude/last_stop && (sleep 300 && [ \"$(cat /c/claude_test/finger-draw/.claude/last_stop 2>/dev/null)\" = \"$TS\" ] && PID=$(netstat -ano | grep ':8088' | head -1 | awk '{print $5}') && [ -n \"$PID\" ] && kill \"$PID\" && echo \"finger-draw server (PID $PID) auto-stopped after 5min inactivity\") &"
+      }
+    ],
+    "StartSession": [
+      {
+        "matcher": "",
+        "command": "echo \"active\" > /c/claude_test/finger-draw/.claude/last_stop"
+      }
+    ]
+  }
+}
